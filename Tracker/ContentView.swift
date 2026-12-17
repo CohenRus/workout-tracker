@@ -17,8 +17,12 @@ struct ContentView: View {
     @State private var visibleMonth: Date = Date()
     @State private var visibleWeekAnchor: Date = Date()
     @State private var selectedDay: SelectedCalendarDay?
+    /// The calendar day currently considered "today". Changing it re-renders the calendar so the
+    /// today highlight follows midnight and time zone changes.
+    @State private var todayKey = DayKey(Date(), calendar: .autoupdatingCurrent)
+    @Environment(\.scenePhase) private var scenePhase
 
-    private let math = JournalCalendarMath(calendar: .current)
+    private let math = JournalCalendarMath(calendar: .autoupdatingCurrent)
     private var calendar: Calendar { math.calendar }
 
     private var columns: [GridItem] {
@@ -28,7 +32,7 @@ struct ContentView: View {
     private let weekdaySymbols: [String]
 
     init() {
-        weekdaySymbols = JournalCalendarMath(calendar: .current).shortWeekdaySymbols()
+        weekdaySymbols = JournalCalendarMath(calendar: .autoupdatingCurrent).shortWeekdaySymbols()
     }
 
     private var appearancePreference: ColorScheme? {
@@ -88,6 +92,7 @@ struct ContentView: View {
                         }
                     }
                     .animation(.spring(response: 0.42, dampingFraction: 0.86), value: calendarScopeRaw)
+                    .id(todayKey)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -124,6 +129,24 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(appearancePreference)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshToday() }
+        }
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) {
+                refreshToday()
+            }
+        }
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: .NSSystemTimeZoneDidChange) {
+                refreshToday()
+            }
+        }
+    }
+
+    private func refreshToday() {
+        let key = DayKey(Date(), calendar: calendar)
+        if key != todayKey { todayKey = key }
     }
 
     private func shiftMonth(by value: Int) {

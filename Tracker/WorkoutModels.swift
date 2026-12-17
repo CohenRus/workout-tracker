@@ -44,9 +44,51 @@ enum WorkoutKind: String, Codable, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// A timezone-independent calendar day ("yyyy-MM-dd"). Logs are tied to the wall-clock date the user
+/// saw when logging, so traveling between time zones never shifts them to a different day.
+struct DayKey: Codable, Hashable, Comparable {
+    let rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
+
+    /// The calendar day of `date` as seen in `calendar` (including its time zone).
+    init(_ date: Date, calendar: Calendar) {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        rawValue = String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+
+    /// Best-effort migration of legacy data that stored an absolute instant (local midnight in the
+    /// time zone where it was logged). Local midnight at a western offset lands at 01:00-12:00 UTC
+    /// on the same calendar date; at an eastern offset it lands on the previous UTC date.
+    init(legacyInstant date: Date) {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        let hour = utc.component(.hour, from: date)
+        let adjusted = hour > 12 ? (utc.date(byAdding: .day, value: 1, to: date) ?? date) : date
+        self.init(adjusted, calendar: utc)
+    }
+
+    static func < (lhs: DayKey, rhs: DayKey) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) {
+            rawValue = s
+        } else {
+            let legacy = DayKey(legacyInstant: try c.decode(Date.self))
+            rawValue = legacy.rawValue
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 struct WorkoutLog: Identifiable, Codable, Hashable {
     var id: UUID
-    var day: Date
+    var day: DayKey
     /// References `WorkoutLabel.id` in `WorkoutLabelStore`.
     var labelId: UUID
     /// User-entered note shown under the activity type (day sheet).
@@ -56,7 +98,7 @@ struct WorkoutLog: Identifiable, Codable, Hashable {
         case id, day, labelId, kind, title, details
     }
 
-    init(id: UUID, day: Date, labelId: UUID, details: String = "") {
+    init(id: UUID, day: DayKey, labelId: UUID, details: String = "") {
         self.id = id
         self.day = day
         self.labelId = labelId
@@ -66,7 +108,7 @@ struct WorkoutLog: Identifiable, Codable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        day = try c.decode(Date.self, forKey: .day)
+        day = try c.decode(DayKey.self, forKey: .day)
         if let lid = try? c.decode(UUID.self, forKey: .labelId) {
             labelId = lid
         } else if let k = try? c.decode(WorkoutKind.self, forKey: .kind) {

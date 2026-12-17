@@ -12,9 +12,9 @@ private let workoutPersistenceLog = Logger(subsystem: AppConstants.bundleLoggerS
 
 @Observable
 final class WorkoutStore {
-    /// Logs grouped by calendar start-of-day; keys always `Calendar.current.startOfDay(for:)`.
-    private var logsByDay: [Date: [WorkoutLog]] = [:]
-    private let calendar = Calendar.current
+    /// Logs grouped by timezone-independent calendar day.
+    private var logsByDay: [DayKey: [WorkoutLog]] = [:]
+    private let calendar = Calendar.autoupdatingCurrent
     private let fileURL: URL
 
     private var pendingSaveWorkItem: DispatchWorkItem?
@@ -43,8 +43,7 @@ final class WorkoutStore {
     }
 
     func logs(on date: Date) -> [WorkoutLog] {
-        let start = calendar.startOfDay(for: date)
-        return logsByDay[start] ?? []
+        return logsByDay[DayKey(date, calendar: calendar)] ?? []
     }
 
     func count(on date: Date) -> Int {
@@ -55,9 +54,8 @@ final class WorkoutStore {
         let maxLen = AppConstants.maxWorkoutDetailLength
         let trimmed = details.trimmingCharacters(in: .whitespacesAndNewlines)
         let clamped = String(trimmed.prefix(maxLen))
-        let log = WorkoutLog(id: UUID(), day: calendar.startOfDay(for: day), labelId: labelId, details: clamped)
-        let key = calendar.startOfDay(for: log.day)
-        logsByDay[key, default: []].append(log)
+        let log = WorkoutLog(id: UUID(), day: DayKey(day, calendar: calendar), labelId: labelId, details: clamped)
+        logsByDay[log.day, default: []].append(log)
         scheduleSave()
     }
 
@@ -136,8 +134,7 @@ final class WorkoutStore {
     private func rebuildIndex(from flat: [WorkoutLog]) {
         logsByDay.removeAll()
         for log in flat {
-            let key = calendar.startOfDay(for: log.day)
-            logsByDay[key, default: []].append(log)
+            logsByDay[log.day, default: []].append(log)
         }
     }
 
